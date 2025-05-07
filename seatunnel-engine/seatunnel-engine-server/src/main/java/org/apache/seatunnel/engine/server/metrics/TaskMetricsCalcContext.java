@@ -131,13 +131,12 @@ public class TaskMetricsCalcContext {
             bytesPerSeconds.markEvent(row.getBytesSize());
 
             if (StringUtils.isNotBlank(tableId)) {
-                String tableName = TablePath.of(tableId).getFullName();
 
                 // Processing count
                 processMetrics(
                         countPerTable,
                         Counter.class,
-                        tableName,
+                        tableId,
                         SINK_WRITE_COUNT,
                         SOURCE_RECEIVED_COUNT,
                         Counter::inc);
@@ -146,7 +145,7 @@ public class TaskMetricsCalcContext {
                 processMetrics(
                         bytesPerTable,
                         Counter.class,
-                        tableName,
+                        tableId,
                         SINK_WRITE_BYTES,
                         SOURCE_RECEIVED_BYTES,
                         counter -> counter.inc(row.getBytesSize()));
@@ -155,7 +154,7 @@ public class TaskMetricsCalcContext {
                 processMetrics(
                         QPSPerTable,
                         Meter.class,
-                        tableName,
+                        tableId,
                         SINK_WRITE_QPS,
                         SOURCE_RECEIVED_QPS,
                         Meter::markEvent);
@@ -164,7 +163,7 @@ public class TaskMetricsCalcContext {
                 processMetrics(
                         bytesPerSecondsPerTable,
                         Meter.class,
-                        tableName,
+                        tableId,
                         SINK_WRITE_BYTES_PER_SECONDS,
                         SOURCE_RECEIVED_BYTES_PER_SECONDS,
                         meter -> meter.markEvent(row.getBytesSize()));

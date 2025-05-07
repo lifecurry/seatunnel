@@ -52,6 +52,8 @@ import org.apache.seatunnel.format.text.TextSerializationSchema;
 
 import org.apache.kafka.clients.admin.AdminClient;
 import org.apache.kafka.clients.admin.ListConsumerGroupOffsetsOptions;
+import org.apache.kafka.clients.admin.ListTopicsOptions;
+import org.apache.kafka.clients.admin.ListTopicsResult;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.ConsumerRecords;
@@ -61,6 +63,7 @@ import org.apache.kafka.clients.producer.KafkaProducer;
 import org.apache.kafka.clients.producer.ProducerConfig;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.common.IsolationLevel;
+import org.apache.kafka.common.KafkaFuture;
 import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.header.Header;
 import org.apache.kafka.common.header.Headers;
@@ -100,7 +103,9 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Properties;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -334,11 +339,25 @@ public class KafkaIT extends TestSuiteBase implements TestResource {
     @TestTemplate
     public void testSourceKafkaTopicWithMultipleDotConsoleAssertCatalogTable(
             TestContainer container) throws IOException, InterruptedException {
+        String multipleDotTopic = "test.multiple.point.topic.json";
         TextSerializationSchema serializer =
                 TextSerializationSchema.builder()
                         .seaTunnelRowType(SEATUNNEL_ROW_TYPE)
                         .delimiter(",")
                         .build();
+        try (AdminClient adminClient = createKafkaAdmin()) {
+            ListTopicsOptions options = new ListTopicsOptions();
+            ListTopicsResult listTopicsResult = adminClient.listTopics(options);
+            KafkaFuture<Set<String>> topics = listTopicsResult.names();
+            Set<String> topicNames = topics.get();
+            Optional<String> targetTopic =
+                    topicNames.stream().filter(topic -> multipleDotTopic.equals(topic)).findAny();
+            if (targetTopic.isPresent()) {
+                adminClient.deleteTopics(Arrays.asList(multipleDotTopic));
+            }
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
         generateTestData(
                 row ->
                         new ProducerRecord<>(
