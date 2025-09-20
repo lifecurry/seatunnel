@@ -31,6 +31,16 @@ public class DorisBaseOptions {
                     .noDefaultValue()
                     .withDescription("doris fe http address.");
 
+    public static final Option<String> DRIVER =
+            Options.key("driver").stringType().noDefaultValue().withDescription("driver");
+
+    public static final Option<Boolean> ENABLE_LDAP =
+            Options.key("enableLdap")
+                    .booleanType()
+                    .defaultValue(false)
+                    .withDescription(
+                            "Enable LDAP authentication. When enabled, MySQL 5.x driver (com.mysql.jdbc.Driver) will be used as default.");
+
     public static final Option<Integer> QUERY_PORT =
             Options.key("query-port")
                     .intType()
