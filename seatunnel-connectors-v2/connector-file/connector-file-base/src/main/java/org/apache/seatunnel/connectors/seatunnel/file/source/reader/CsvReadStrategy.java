@@ -28,6 +28,7 @@ import org.apache.seatunnel.api.table.type.SeaTunnelRowType;
 import org.apache.seatunnel.common.utils.DateTimeUtils;
 import org.apache.seatunnel.common.utils.DateUtils;
 import org.apache.seatunnel.common.utils.TimeUtils;
+import org.apache.seatunnel.connectors.seatunnel.file.config.ArchiveCompressFormat;
 import org.apache.seatunnel.connectors.seatunnel.file.config.CompressFormat;
 import org.apache.seatunnel.connectors.seatunnel.file.config.FileBaseSourceOptions;
 import org.apache.seatunnel.connectors.seatunnel.file.config.FileFormat;
@@ -41,6 +42,7 @@ import org.apache.commons.csv.CSVFormat;
 import org.apache.commons.csv.CSVFormat.Builder;
 import org.apache.commons.csv.CSVParser;
 import org.apache.commons.csv.CSVRecord;
+import org.apache.hadoop.fs.FSDataInputStream;
 
 import io.airlift.compress.lzo.LzopCodec;
 import lombok.extern.slf4j.Slf4j;
@@ -79,6 +81,33 @@ public class CsvReadStrategy extends AbstractReadStrategy {
     }
 
     @Override
+    public void readSplit(
+            String filePath,
+            String tableId,
+            Collector<SeaTunnelRow> output,
+            long startOffset,
+            long length,
+            boolean isFirstSplit)
+            throws IOException, FileConnectorException {
+        Map<String, String> partitionsMap = parsePartitionsByPath(filePath);
+
+        // Compressed or archived files do not support splitting and will directly throw an
+        // exception.
+        if (compressFormat != CompressFormat.NONE
+                || archiveCompressFormat != ArchiveCompressFormat.NONE) {
+            throw new FileConnectorException(
+                    FileConnectorErrorCode.FILE_READ_FAILED,
+                    String.format(
+                            "Compressed/archived CSV files do not support file splitting. File: %s, compress: %s, archive: %s",
+                            filePath, compressFormat, archiveCompressFormat));
+        }
+
+        // Read the file split directly
+        readSplitProcess(
+                filePath, tableId, output, startOffset, length, isFirstSplit, partitionsMap);
+    }
+
+    @Override
     public void readProcess(
             String path,
             String tableId,
@@ -103,22 +132,18 @@ public class CsvReadStrategy extends AbstractReadStrategy {
                 actualInputStream = inputStream;
                 break;
         }
-        Builder builder =
-                CSVFormat.EXCEL.builder().setIgnoreEmptyLines(true).setDelimiter(getDelimiter());
-        CSVFormat csvFormat = builder.build();
-        if (firstLineAsHeader) {
-            csvFormat = csvFormat.withFirstRecordAsHeader();
-        }
+
+        CSVFormat csvFormat = buildCsvFormat(firstLineAsHeader);
         try (BufferedReader reader =
                         new BufferedReader(new InputStreamReader(actualInputStream, encoding));
-                CSVParser csvParser = new CSVParser(reader, csvFormat); ) {
+                CSVParser csvParser = new CSVParser(reader, csvFormat)) {
             // test and skip `\uFEFF` BOM
             reader.mark(1);
             int firstChar = reader.read();
             if (firstChar != 0xFEFF) {
                 reader.reset();
             }
-            // skip lines
+            // skip header lines configured by option
             for (int i = 0; i < skipHeaderNumber; i++) {
                 if (reader.readLine() == null) {
                     throw new IOException(
@@ -127,43 +152,10 @@ public class CsvReadStrategy extends AbstractReadStrategy {
                                     currentFileName));
                 }
             }
-            // read lines
+
+            // obtain headers and process records
             List<String> headers = getHeaders(csvParser);
-            for (CSVRecord csvRecord : csvParser) {
-                HashMap<Integer, String> fieldIdValueMap = new HashMap<>();
-                for (int i = 0; i < headers.size(); i++) {
-                    // the user input schema may not contain all the columns in the csv header
-                    // and may contain columns in a different order with the csv header
-                    int index =
-                            inputCatalogTable.getSeaTunnelRowType().indexOf(headers.get(i), false);
-                    if (index == -1) {
-                        continue;
-                    }
-                    fieldIdValueMap.put(index, csvRecord.get(i));
-                }
-                SeaTunnelRow seaTunnelRow = deserializationSchema.getSeaTunnelRow(fieldIdValueMap);
-                if (!readColumns.isEmpty()) {
-                    // need column projection
-                    Object[] fields;
-                    if (isMergePartition) {
-                        fields = new Object[readColumns.size() + partitionsMap.size()];
-                    } else {
-                        fields = new Object[readColumns.size()];
-                    }
-                    for (int i = 0; i < indexes.length; i++) {
-                        fields[i] = seaTunnelRow.getField(indexes[i]);
-                    }
-                    seaTunnelRow = new SeaTunnelRow(fields);
-                }
-                if (isMergePartition) {
-                    int index = seaTunnelRowType.getTotalFields();
-                    for (String value : partitionsMap.values()) {
-                        seaTunnelRow.setField(index++, value);
-                    }
-                }
-                seaTunnelRow.setTableId(tableId);
-                output.collect(seaTunnelRow);
-            }
+            processCsvRecords(csvParser, headers, partitionsMap, tableId, output);
         } catch (IOException e) {
             String errorMsg =
                     String.format(
@@ -296,5 +288,154 @@ public class CsvReadStrategy extends AbstractReadStrategy {
         }
 
         processor = new DefaultCsvLineProcessor();
+    }
+
+    /** Read a split of CSV file from specified offset and length */
+    private void readSplitProcess(
+            String filePath,
+            String tableId,
+            Collector<SeaTunnelRow> output,
+            long startOffset,
+            long length,
+            boolean isFirstSplit,
+            Map<String, String> partitionsMap)
+            throws IOException {
+
+        try (FSDataInputStream fsDataInputStream = hadoopFileSystemProxy.getInputStream(filePath)) {
+            // Seek to the start position
+            fsDataInputStream.seek(startOffset);
+
+            // Create a limited input stream to respect the length
+            InputStream limitedInputStream =
+                    length > 0
+                            ? new BoundedInputStream(fsDataInputStream, length)
+                            : fsDataInputStream;
+
+            // Only treat first line as header for the first split
+            boolean useHeader = firstLineAsHeader && isFirstSplit;
+            CSVFormat csvFormat = buildCsvFormat(useHeader);
+
+            try (BufferedReader reader =
+                            new BufferedReader(
+                                    new InputStreamReader(limitedInputStream, encoding));
+                    CSVParser csvParser = new CSVParser(reader, csvFormat)) {
+
+                // For non-first splits, we might start in the middle of a line
+                // Skip the potentially incomplete first line unless we're at the very beginning
+                if (!isFirstSplit && startOffset > 0) {
+                    String firstLine = reader.readLine();
+                    if (firstLine != null) {
+                        log.debug(
+                                "Skipped potentially incomplete first line in split: {}",
+                                firstLine);
+                    }
+                }
+
+                // Handle BOM for first split only
+                if (isFirstSplit) {
+                    reader.mark(1);
+                    int firstChar = reader.read();
+                    if (firstChar != 0xFEFF) {
+                        reader.reset();
+                    }
+                }
+
+                // Skip header lines for first split only
+                if (isFirstSplit) {
+                    for (int i = 0; i < skipHeaderNumber; i++) {
+                        if (reader.readLine() == null) {
+                            throw new IOException(
+                                    String.format(
+                                            "File [%s] has fewer lines than expected to skip.",
+                                            filePath));
+                        }
+                    }
+                }
+
+                // Get headers (for first split, from CSV parser; for others, from catalog table)
+                List<String> headers = getHeadersForSplit(csvParser, isFirstSplit);
+                processCsvRecords(csvParser, headers, partitionsMap, tableId, output);
+            }
+        } catch (IOException e) {
+            String errorMsg =
+                    String.format(
+                            "Failed to read split from file [%s] at offset %d with length %d",
+                            filePath, startOffset, length);
+            throw new FileConnectorException(
+                    FileConnectorErrorCode.DATA_DESERIALIZE_FAILED, errorMsg, e);
+        }
+    }
+
+    /**
+     * Get headers for split - use CSV parser headers for first split, catalog table headers for
+     * others
+     */
+    private List<String> getHeadersForSplit(CSVParser csvParser, boolean isFirstSplit) {
+        if (isFirstSplit && firstLineAsHeader) {
+            return csvParser.getHeaderNames().stream().collect(Collectors.toList());
+        } else {
+            return inputCatalogTable.getTableSchema().getColumns().stream()
+                    .map(column -> column.getName())
+                    .collect(Collectors.toList());
+        }
+    }
+
+    // -------------------- helpers to reduce duplication --------------------
+
+    private CSVFormat buildCsvFormat(boolean useHeader) {
+        Builder builder =
+                CSVFormat.EXCEL.builder().setIgnoreEmptyLines(true).setDelimiter(getDelimiter());
+        if (useHeader) {
+            builder.setHeader();
+            builder.setSkipHeaderRecord(true);
+        }
+        return builder.build();
+    }
+
+    private void processCsvRecords(
+            CSVParser csvParser,
+            List<String> headers,
+            Map<String, String> partitionsMap,
+            String tableId,
+            Collector<SeaTunnelRow> output)
+            throws IOException {
+        for (CSVRecord csvRecord : csvParser) {
+            if (csvRecord.size() == 0) {
+                continue;
+            }
+
+            HashMap<Integer, String> fieldIdValueMap = new HashMap<>();
+            for (int i = 0; i < Math.min(headers.size(), csvRecord.size()); i++) {
+                int idx = inputCatalogTable.getSeaTunnelRowType().indexOf(headers.get(i), false);
+                if (idx == -1) {
+                    continue;
+                }
+                fieldIdValueMap.put(idx, csvRecord.get(i));
+            }
+
+            SeaTunnelRow seaTunnelRow = deserializationSchema.getSeaTunnelRow(fieldIdValueMap);
+
+            if (!readColumns.isEmpty()) {
+                Object[] fields;
+                if (isMergePartition) {
+                    fields = new Object[readColumns.size() + partitionsMap.size()];
+                } else {
+                    fields = new Object[readColumns.size()];
+                }
+                for (int i = 0; i < indexes.length; i++) {
+                    fields[i] = seaTunnelRow.getField(indexes[i]);
+                }
+                seaTunnelRow = new SeaTunnelRow(fields);
+            }
+
+            if (isMergePartition) {
+                int index = seaTunnelRowType.getTotalFields();
+                for (String value : partitionsMap.values()) {
+                    seaTunnelRow.setField(index++, value);
+                }
+            }
+            seaTunnelRow.setTableId(tableId);
+            output.collect(seaTunnelRow);
+        }
     }
 }

@@ -29,6 +29,7 @@ import org.apache.seatunnel.api.table.type.SeaTunnelRowType;
 import org.apache.seatunnel.common.utils.DateTimeUtils;
 import org.apache.seatunnel.common.utils.DateUtils;
 import org.apache.seatunnel.common.utils.TimeUtils;
+import org.apache.seatunnel.connectors.seatunnel.file.config.ArchiveCompressFormat;
 import org.apache.seatunnel.connectors.seatunnel.file.config.CompressFormat;
 import org.apache.seatunnel.connectors.seatunnel.file.config.FileBaseSourceOptions;
 import org.apache.seatunnel.connectors.seatunnel.file.config.FileFormat;
@@ -172,6 +173,96 @@ public class TextReadStrategy extends AbstractReadStrategy {
     }
 
     @Override
+    public void readSplit(
+            String filePath,
+            String tableId,
+            Collector<SeaTunnelRow> output,
+            long startOffset,
+            long length,
+            boolean isFirstSplit)
+            throws IOException, FileConnectorException {
+        Map<String, String> partitionsMap = parsePartitionsByPath(filePath);
+        if (compressFormat != CompressFormat.NONE
+                || archiveCompressFormat != ArchiveCompressFormat.NONE) {
+            throw new FileConnectorException(
+                    FileConnectorErrorCode.FILE_READ_FAILED,
+                    String.format(
+                            "Compressed/archived TEXT files do not support file splitting. File: %s, compress: %s, archive: %s",
+                            filePath, compressFormat, archiveCompressFormat));
+        }
+        readSplitProcess(
+                filePath, tableId, output, startOffset, length, isFirstSplit, partitionsMap);
+    }
+
+    private void readSplitProcess(
+            String filePath,
+            String tableId,
+            Collector<SeaTunnelRow> output,
+            long startOffset,
+            long length,
+            boolean isFirstSplit,
+            Map<String, String> partitionsMap)
+            throws IOException, FileConnectorException {
+
+        try (InputStream inputStream = hadoopFileSystemProxy.getInputStream(filePath)) {
+            // Skip to start offset if not reading from beginning
+            if (startOffset > 0) {
+                long skipped = inputStream.skip(startOffset);
+                if (skipped != startOffset) {
+                    throw new IOException(
+                            String.format(
+                                    "Failed to skip to offset %d, actually skipped %d",
+                                    startOffset, skipped));
+                }
+            }
+
+            // Create bounded input stream if length is specified
+            InputStream boundedStream =
+                    (length > 0) ? new BoundedInputStream(inputStream, length) : inputStream;
+
+            InputStream actualInputStream;
+            switch (compressFormat) {
+                case LZO:
+                    LzopCodec lzo = new LzopCodec();
+                    actualInputStream = lzo.createInputStream(boundedStream);
+                    break;
+                case NONE:
+                    actualInputStream = boundedStream;
+                    break;
+                default:
+                    throw new FileConnectorException(
+                            FileConnectorErrorCode.FORMAT_NOT_SUPPORT,
+                            String.format(
+                                    "Unsupported text compress codec: %s",
+                                    compressFormat.getCompressCodec()));
+            }
+
+            try (BufferedReader reader =
+                    new BufferedReader(new InputStreamReader(actualInputStream, encoding))) {
+
+                LineProcessor lineProcessor =
+                        line -> {
+                            try {
+                                processLineData(line, tableId, output, partitionsMap);
+                            } catch (FileConnectorException e) {
+                                throw new IOException(e);
+                            }
+                        };
+
+                // For non-first splits, skip potential partial first line
+                if (!isFirstSplit) {
+                    reader.readLine(); // Skip the potentially incomplete first line
+                }
+
+                StreamLineSplitter splitter =
+                        new StreamLineSplitter(
+                                rowDelimiter, 0, lineProcessor); // No header skip for splits
+                splitter.processStream(reader);
+            }
+        }
+    }
+
+    @Override
     public void readProcess(
             String path,
             String tableId,
@@ -190,11 +281,11 @@ public class TextReadStrategy extends AbstractReadStrategy {
                 actualInputStream = inputStream;
                 break;
             default:
-                log.warn(
-                        "Text file does not support this compress type: {}",
-                        compressFormat.getCompressCodec());
-                actualInputStream = inputStream;
-                break;
+                throw new FileConnectorException(
+                        FileConnectorErrorCode.FORMAT_NOT_SUPPORT,
+                        String.format(
+                                "Unsupported text compress codec: %s",
+                                compressFormat.getCompressCodec()));
         }
 
         try (BufferedReader reader =
