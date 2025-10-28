@@ -67,3 +67,11 @@ If you want to install connector plugins by manually downloading connectors, you
 Now you have completed the download of the SeaTunnel installation package and the download of the connector plugin. Next, you can choose different running modes according to your needs to run or deploy SeaTunnel.
 
 If you use the SeaTunnel Engine (Zeta) that comes with SeaTunnel to run tasks, you need to deploy the SeaTunnel Engine service first. Refer to [Deployment Of SeaTunnel Engine (Zeta) Service](deployment.md).
+
+## Step 4: seatunnel-shade jar package download address
+
+| artifactId                   | version      | Maven                                                                                                      |
+|------------------------------| ------------ |------------------------------------------------------------------------------------------------------------|
+| seatunnel-shade-hadoop3-uber | 3.1.4-2.3.13 | [Maven](https://mvnrepository.com/artifact/org.apache.seatunnel/seatunnel-shade-hadoop3-uber/3.1.4-2.3.13) |
+| seatunnel-shade-hadoop-aws   | 3.1.4-2.3.13 | [Maven](https://mvnrepository.com/artifact/org.apache.seatunnel/seatunnel-shade-hadoop-aws/3.1.4-2.3.13)   |
+
