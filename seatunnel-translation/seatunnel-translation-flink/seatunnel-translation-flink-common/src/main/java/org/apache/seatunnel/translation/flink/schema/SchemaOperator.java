@@ -15,23 +15,20 @@
  * limitations under the License.
  */
 
-package org.apache.seatunnel.core.starter.flink.execution;
+package org.apache.seatunnel.translation.flink.schema;
 
 import org.apache.seatunnel.shade.com.typesafe.config.Config;
 
 import org.apache.seatunnel.api.source.SupportSchemaEvolution;
 import org.apache.seatunnel.api.table.catalog.CatalogTable;
 import org.apache.seatunnel.api.table.catalog.TableIdentifier;
-import org.apache.seatunnel.api.table.coordinator.SchemaCoordinator;
 import org.apache.seatunnel.api.table.coordinator.SchemaResponse;
 import org.apache.seatunnel.api.table.schema.SchemaChangeType;
-import org.apache.seatunnel.api.table.schema.event.FlushEvent;
 import org.apache.seatunnel.api.table.schema.event.SchemaChangeEvent;
 import org.apache.seatunnel.api.table.schema.event.TableEvent;
-import org.apache.seatunnel.api.table.schema.exception.SchemaCoordinationException;
-import org.apache.seatunnel.api.table.schema.exception.SchemaEvolutionErrorCode;
 import org.apache.seatunnel.api.table.schema.exception.SchemaValidationException;
 import org.apache.seatunnel.api.table.type.SeaTunnelRow;
+import org.apache.seatunnel.translation.flink.schema.coordinator.LocalSchemaCoordinator;
 
 import org.apache.flink.streaming.api.operators.AbstractStreamOperator;
 import org.apache.flink.streaming.api.operators.OneInputStreamOperator;
@@ -39,13 +36,12 @@ import org.apache.flink.streaming.runtime.streamrecord.StreamRecord;
 
 import lombok.extern.slf4j.Slf4j;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
 
 /** operators added to the source and transformer pipelines to handle schema evolution */
@@ -56,35 +52,32 @@ public class SchemaOperator extends AbstractStreamOperator<SeaTunnelRow>
     private String jobId;
     private final SupportSchemaEvolution source;
     private final Config pluginConfig;
-    private SchemaCoordinator schemaCoordinator;
     private final AtomicReference<CompletableFuture<SchemaResponse>> currentSchemaChangeFuture =
             new AtomicReference<>();
     private volatile Long lastProcessedEventTime;
+    private transient LocalSchemaCoordinator coordinator;
+    private transient Map<String, List<BufferedDataRow>> bufferedDataRows;
+    private volatile boolean schemaChangePending = false;
+    private volatile CompletableFuture<Boolean> pendingSchemaFuture = null;
 
     public SchemaOperator(String jobId, SupportSchemaEvolution source, Config pluginConfig) {
         this.jobId = jobId;
         this.source = source;
         this.pluginConfig = pluginConfig;
         this.localSchemaState = new ConcurrentHashMap<>();
-        this.schemaCoordinator = SchemaCoordinator.getOrCreateInstance(jobId);
     }
 
     @Override
     public void open() throws Exception {
         super.open();
-        try {
-            String flinkJobId = getRuntimeContext().getJobId().toString();
-            if (!flinkJobId.equals(this.jobId)) {
-                log.info(
-                        "Updating SchemaCoordinator from SeaTunnel jobId {} to Flink jobId {}",
-                        this.jobId,
-                        flinkJobId);
-                this.jobId = flinkJobId;
-                this.schemaCoordinator = SchemaCoordinator.getOrCreateInstance(flinkJobId);
-            }
-        } catch (Exception e) {
-            log.warn("Failed to get Flink jobId, using SeaTunnel jobId: {}", this.jobId, e);
+        String flinkJobId = getRuntimeContext().getJobId().toString();
+        if (!flinkJobId.equals(this.jobId)) {
+            this.jobId = flinkJobId;
         }
+        this.bufferedDataRows = new ConcurrentHashMap<>();
+        this.coordinator = LocalSchemaCoordinator.getInstance();
+
+        log.info("SchemaOperator opened for job: {}", this.jobId);
     }
 
     @Override
@@ -101,6 +94,17 @@ public class SchemaOperator extends AbstractStreamOperator<SeaTunnelRow>
             Object object = element.getOptions().get("schema_change_event");
             if (object instanceof SchemaChangeEvent) {
                 handleSchemaChangeEvent((SchemaChangeEvent) object);
+                return;
+            }
+        }
+
+        if (schemaChangePending && pendingSchemaFuture != null) {
+            String tableId = element.getTableId();
+            if (tableId != null) {
+                String key = tableId + "#" + System.currentTimeMillis();
+                bufferedDataRows
+                        .computeIfAbsent(key, k -> new ArrayList<>())
+                        .add(new BufferedDataRow(element, streamRecord.getTimestamp()));
                 return;
             }
         }
@@ -125,7 +129,7 @@ public class SchemaOperator extends AbstractStreamOperator<SeaTunnelRow>
             return;
         }
 
-        processSchemaChangeEvent(schemaChangeEvent);
+        processSchemaChangeEventAsync(schemaChangeEvent);
     }
 
     private boolean isSchemaEvolutionEnabled(Config pluginConfig) {
@@ -166,92 +170,129 @@ public class SchemaOperator extends AbstractStreamOperator<SeaTunnelRow>
         }
     }
 
-    private void processSchemaChangeEvent(SchemaChangeEvent schemaChangeEvent) throws Exception {
+    private void processSchemaChangeEventAsync(SchemaChangeEvent schemaChangeEvent) {
         TableIdentifier tableId = schemaChangeEvent.tableIdentifier();
         long eventTime = schemaChangeEvent.getCreatedTime();
 
-        if (lastProcessedEventTime != null && eventTime <= lastProcessedEventTime) {
-            throw SchemaValidationException.outdatedEvent(
-                    tableId, jobId, eventTime, lastProcessedEventTime);
-        }
-
-        // set the jobId for the schema change event to ensure proper coordination
-        if (schemaChangeEvent instanceof TableEvent) {
-            schemaChangeEvent.setJobId(jobId);
-        }
-
-        log.info(
-                "Handling schema change event for table: {}, job: {}, event time: {}",
-                tableId,
-                jobId,
-                eventTime);
-
         try {
-            CompletableFuture<SchemaResponse> schemaChangeFuture =
-                    schemaCoordinator.requestSchemaChange(
-                            tableId, jobId, schemaChangeEvent.getChangeAfter(), 1);
-            currentSchemaChangeFuture.set(schemaChangeFuture);
-            sendFlushEventToDownstream(schemaChangeEvent);
-
-            SchemaResponse response;
-            try {
-                response = schemaChangeFuture.get(60, TimeUnit.SECONDS);
-            } catch (TimeoutException e) {
-                log.error(
-                        "Schema change timeout for table: {}, directly failing the job",
-                        tableId,
-                        e);
-                throw SchemaCoordinationException.timeout(tableId, jobId, 60, e);
+            if (lastProcessedEventTime != null && eventTime <= lastProcessedEventTime) {
+                throw SchemaValidationException.outdatedEvent(
+                        tableId, jobId, eventTime, lastProcessedEventTime);
             }
 
-            if (!response.isSuccess()) {
-                log.error(
-                        "Schema change failed for table: {}, directly failing the job. Error: {}",
-                        tableId,
-                        response.getMessage());
-                throw new SchemaCoordinationException(
-                        SchemaEvolutionErrorCode.SCHEMA_CHANGE_COORDINATION_FAILED,
-                        "Schema change coordination failed: " + response.getMessage(),
-                        tableId,
-                        jobId);
+            if (schemaChangeEvent instanceof TableEvent) {
+                schemaChangeEvent.setJobId(jobId);
             }
+
+            log.info(
+                    "Starting async schema change processing for table: {}, job: {}, event time: {}",
+                    tableId,
+                    jobId,
+                    eventTime);
+
+            String key = createKey(tableId, eventTime);
+            schemaChangePending = true;
+            bufferedDataRows.put(key, new ArrayList<>());
 
             sendSchemaChangeEventToDownstream(schemaChangeEvent);
             updateLocalSchemaState(tableId, schemaChangeEvent.getChangeAfter());
-
             lastProcessedEventTime = eventTime;
-            log.info("Schema change completed successfully for table: {}", tableId);
+
+            pendingSchemaFuture =
+                    CompletableFuture.supplyAsync(
+                            () -> {
+                                try {
+                                    log.info(
+                                            "Waiting for schema change confirmation for table {} (epoch {}). Business data buffered, checkpoint barriers can pass.",
+                                            tableId,
+                                            eventTime);
+                                    long timeoutMs = 300_000L;
+                                    boolean success =
+                                            coordinator.requestSchemaChange(
+                                                    tableId,
+                                                    schemaChangeEvent,
+                                                    eventTime,
+                                                    timeoutMs);
+
+                                    if (success) {
+                                        log.info(
+                                                "Schema change for table {} (epoch {}) confirmed successfully by all sink subtasks via checkpoint completion.",
+                                                tableId,
+                                                eventTime);
+                                    } else {
+                                        log.error(
+                                                "Schema change for table {} (epoch {}) failed or timed out.",
+                                                tableId,
+                                                eventTime);
+                                    }
+
+                                    return success;
+                                } catch (Exception e) {
+                                    log.error(
+                                            "Error during async schema change processing for table {} (epoch {})",
+                                            tableId,
+                                            eventTime,
+                                            e);
+                                    return false;
+                                }
+                            });
+            pendingSchemaFuture.whenComplete(
+                    (success, throwable) -> {
+                        try {
+                            schemaChangePending = false;
+                            pendingSchemaFuture = null;
+
+                            if (throwable != null) {
+                                log.error(
+                                        "Schema change future completed with exception", throwable);
+                            }
+
+                            List<BufferedDataRow> bufferedRows = bufferedDataRows.remove(key);
+                            if (bufferedRows != null && !bufferedRows.isEmpty()) {
+                                log.info(
+                                        "Releasing {} buffered data rows after schema change processing for table {}",
+                                        bufferedRows.size(),
+                                        tableId);
+                                for (BufferedDataRow buffered : bufferedRows) {
+                                    output.collect(
+                                            new StreamRecord<>(buffered.row, buffered.timestamp));
+                                }
+                            }
+
+                            log.info(
+                                    "Async schema change processing completed for table {}, data flow resumed",
+                                    tableId);
+
+                        } catch (Exception e) {
+                            log.error("Error during schema change completion handling", e);
+                        }
+                    });
+
+            log.info(
+                    "Async schema change processing initiated for table {}. Checkpoint barriers can propagate normally.",
+                    tableId);
+
         } catch (Exception e) {
-            log.error("Schema change failed for table: {}, directly failing the job", tableId, e);
-            throw e;
-        } finally {
-            currentSchemaChangeFuture.set(null);
+            log.error("Error starting async schema change processing", e);
+            schemaChangePending = false;
+            pendingSchemaFuture = null;
         }
     }
 
-    private void sendFlushEventToDownstream(SchemaChangeEvent schemaChangeEvent) {
-        log.info("Send FlushEvent to downstream...");
-        FlushEvent flushEvent = new FlushEvent(schemaChangeEvent);
-
-        SeaTunnelRow flushRow = new SeaTunnelRow(0);
-        Map<String, Object> options = new HashMap<>();
-        options.put("flush_event", flushEvent);
-        flushRow.setOptions(options);
-
-        output.collect(new StreamRecord<>(flushRow));
-        log.info(
-                "FlushEvent sent to downstream for table: {}", schemaChangeEvent.tableIdentifier());
-    }
-
     private void sendSchemaChangeEventToDownstream(SchemaChangeEvent schemaChangeEvent) {
-        log.info("Send SchemaChangeEvent to downstream...");
-
-        SeaTunnelRow schemaChangeRow = new SeaTunnelRow(0);
+        log.info(
+                "Broadcasting SchemaChangeEvent to all downstream sink subtasks for table: {}",
+                schemaChangeEvent.tableIdentifier());
+        SeaTunnelRow broadcastRow = new SeaTunnelRow(0);
         Map<String, Object> options = new HashMap<>();
-        options.put("schema_change_event", schemaChangeEvent);
-        schemaChangeRow.setOptions(options);
+        options.put("schema_change_broadcast", schemaChangeEvent);
+        broadcastRow.setOptions(options);
 
-        output.collect(new StreamRecord<>(schemaChangeRow));
+        output.collect(new StreamRecord<>(broadcastRow));
+
+        log.info(
+                "SchemaChangeEvent broadcast sent for table: {}",
+                schemaChangeEvent.tableIdentifier());
     }
 
     private void updateLocalSchemaState(TableIdentifier tableId, CatalogTable newSchema) {
@@ -269,15 +310,24 @@ public class SchemaOperator extends AbstractStreamOperator<SeaTunnelRow>
                 log.info("Cancelling ongoing schema change request during close");
                 future.cancel(true);
             }
-
-            if (jobId != null) {
-                SchemaCoordinator.removeInstance(jobId);
-                log.info("Removed SchemaCoordinator instance for job: {}", jobId);
-            }
         } catch (Exception e) {
             log.warn("Error during SchemaOperator cleanup", e);
         } finally {
             super.close();
         }
+    }
+
+    static class BufferedDataRow {
+        final SeaTunnelRow row;
+        final long timestamp;
+
+        BufferedDataRow(SeaTunnelRow row, long timestamp) {
+            this.row = row;
+            this.timestamp = timestamp;
+        }
+    }
+
+    private String createKey(TableIdentifier tableId, long epoch) {
+        return tableId.toString() + "#" + epoch;
     }
 }
