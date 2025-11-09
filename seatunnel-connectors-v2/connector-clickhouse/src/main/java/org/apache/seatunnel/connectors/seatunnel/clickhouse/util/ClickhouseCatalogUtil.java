@@ -36,7 +36,16 @@ public class ClickhouseCatalogUtil extends CatalogUtil {
         if (column.getSinkType() != null) {
             columnType = column.getSinkType();
         } else {
-            columnType = ClickhouseTypeConverter.INSTANCE.reconvert(column).getColumnType();
+            String reconvertedColumnType =
+                    ClickhouseTypeConverter.INSTANCE.reconvert(column).getColumnType();
+            boolean isCompositeType =
+                    reconvertedColumnType.startsWith("Array(")
+                            || reconvertedColumnType.startsWith("Map(")
+                            || reconvertedColumnType.startsWith("Tuple(");
+            columnType =
+                    (isCompositeType || !column.isNullable())
+                            ? reconvertedColumnType
+                            : "Nullable(" + reconvertedColumnType + ")";
         }
         return String.format(
                 "`%s` %s %s",
