@@ -21,6 +21,7 @@ import org.apache.seatunnel.api.sink.SeaTunnelSink;
 import org.apache.seatunnel.api.sink.multitablesink.MultiTableSink;
 import org.apache.seatunnel.api.table.catalog.CatalogTable;
 import org.apache.seatunnel.api.table.catalog.TablePath;
+import org.apache.seatunnel.common.exception.CommonError;
 import org.apache.seatunnel.engine.common.config.EngineConfig;
 import org.apache.seatunnel.engine.core.classloader.ClassLoaderService;
 import org.apache.seatunnel.engine.core.dag.actions.Action;
@@ -53,6 +54,7 @@ import java.util.stream.Collectors;
 
 @Slf4j
 public class DAGUtils {
+    private DAGUtils() {}
 
     public static LogicalDag restoreLogicalDag(
             JobImmutableInformation jobImmutableInformation,
@@ -122,16 +124,16 @@ public class DAGUtils {
                                         .collect(Collectors.toList()));
                         pipeline.getVertexes()
                                 .forEach(
-                                        (id, vertex) -> {
-                                            vertexInfoMap.put(
-                                                    id,
-                                                    new VertexInfo(
-                                                            vertex.getVertexId(),
-                                                            ActionUtils.getActionType(
-                                                                    vertex.getAction()),
-                                                            vertex.getAction().getName(),
-                                                            getTablePaths(vertex.getAction())));
-                                        });
+                                        (id, vertex) ->
+                                                vertexInfoMap.put(
+                                                        id,
+                                                        new VertexInfo(
+                                                                vertex.getVertexId(),
+                                                                ActionUtils.getActionType(
+                                                                        vertex.getAction()),
+                                                                vertex.getAction().getName(),
+                                                                getTablePaths(
+                                                                        vertex.getAction()))));
                     });
             return new JobDAGInfo(
                     jobImmutableInformation.getJobId(),
@@ -173,12 +175,19 @@ public class DAGUtils {
                                                 return pipelines.stream()
                                                         .filter(
                                                                 p ->
-                                                                        p.getActions()
-                                                                                .containsKey(
+                                                                        p.getActionsId()
+                                                                                .contains(
                                                                                         info.getAction()
                                                                                                 .getId()))
                                                         .findFirst()
-                                                        .get()
+                                                        .orElseThrow(
+                                                                () ->
+                                                                        CommonError.illegalArgument(
+                                                                                pipelines
+                                                                                        .toString(),
+                                                                                "Can't find pipeline for vertex "
+                                                                                        + info.getAction()
+                                                                                                .getId()))
                                                         .getId();
                                             },
                                             Collectors.toList()));

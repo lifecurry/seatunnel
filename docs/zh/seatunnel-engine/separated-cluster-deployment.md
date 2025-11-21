@@ -353,6 +353,23 @@ job-metrics-partition-count: 4
 在高并发竞争的情况下，增加分区数量可能会提高并行度；但如果设置过大，会引入额外的分布与合并开销，从而降低整体性能。
 分区数量应在作业启动前进行配置。如果在作业已启动后更改，可能导致指标键不匹配，因此建议在修改此选项后重启 SeaTunnel。
 
+### 4.10 启用物理 DAG（该参数在 Worker 节点无效）
+
+配置项 `physical-dag-enabled` 用于决定在可视化时向用户展示哪种类型的 DAG 信息（物理 DAG 或逻辑 DAG）。
+
+- 默认值：`true`（显示物理 DAG 信息）
+- 使用方法：将其设置为 `false`，则会展示逻辑 DAG 信息（即用户定义的 DAG 结构），而不是物理 DAG 信息。
+
+示例：
+
+```yaml
+seatunnel:
+  engine:
+    physical-dag-enabled: false
+```
+
+> **注意：** 该参数仅影响对外展示的 DAG 信息类型，**不会影响实际执行计划，作业始终基于物理 DAG 运行**。
+
 ## 5. 配置 SeaTunnel Engine 网络服务
 
 所有 SeaTunnel Engine 网络相关的配置都在 `hazelcast-master.yaml`和`hazelcast-worker.yaml` 文件中.

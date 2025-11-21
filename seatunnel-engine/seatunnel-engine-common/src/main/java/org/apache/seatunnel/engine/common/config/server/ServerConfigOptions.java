@@ -96,6 +96,14 @@ public class ServerConfigOptions {
                         .intType()
                         .defaultValue(1)
                         .withDescription("Number of partitions for storing job metrics in IMap.");
+
+        public static final Option<Boolean> PHYSICAL_DAG_ENABLED =
+                Options.key("physical-dag-enabled")
+                        .booleanType()
+                        .defaultValue(true)
+                        .withDescription(
+                                "Whether to display the physical DAG execution plan. "
+                                        + "If set to false, the system will display the logical DAG.");
         /////////////////////////////////////////////////
         // The options about Hazelcast IMAP store start
         public static final Option<Integer> BACKUP_COUNT =

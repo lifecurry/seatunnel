@@ -209,6 +209,24 @@ but setting it too high can introduce additional overhead in distribution and me
 The partition count should be configured before starting a job.
 Changing the partition count after a job has started may result in metric key mismatches, so it is recommended to restart Seatunnel after modifying this option.
 
+### 4.9 Physical DAG Enable (This parameter is invalid on the Worker node)
+
+The configuration option `physical-dag-enabled` determines which type of DAG information (physical or logical) is displayed to the user for visualization.
+
+- Default: `true` (physical DAG info is displayed)
+- Usage: Set this to `false` to display the logical DAG info (the structure as defined by the user) instead of the physical DAG info.
+
+Example:
+
+```yaml
+seatunnel:
+  engine:
+    physical-dag-enabled: false
+```
+
+> **Note:** This parameter only affects which DAG info is exposed for display.  
+> It does **not** change the execution plan, which is always based on the physical DAG.
+
 ## 5. Configure The SeaTunnel Engine Network Service
 
 All SeaTunnel Engine network-related configurations are in the `hazelcast.yaml` file.

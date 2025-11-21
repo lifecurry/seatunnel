@@ -24,6 +24,7 @@ import org.apache.seatunnel.engine.common.exception.SeaTunnelEngineException;
 import org.apache.seatunnel.engine.common.job.JobStatus;
 import org.apache.seatunnel.engine.common.utils.concurrent.CompletableFuture;
 import org.apache.seatunnel.engine.core.dag.logical.LogicalDag;
+import org.apache.seatunnel.engine.core.job.JobDAGInfo;
 import org.apache.seatunnel.engine.core.job.JobImmutableInformation;
 import org.apache.seatunnel.engine.core.job.PipelineStatus;
 import org.apache.seatunnel.engine.server.execution.TaskLocation;
@@ -60,9 +61,9 @@ import java.util.concurrent.TimeUnit;
 import static org.awaitility.Awaitility.await;
 
 @Slf4j
-public class CoordinatorServiceTest {
+class CoordinatorServiceTest {
     @Test
-    public void testMasterNodeActive() {
+    void testMasterNodeActive() {
         HazelcastInstanceImpl instance1 =
                 SeaTunnelServerStarter.createHazelcastInstance(
                         TestUtils.getClusterName("CoordinatorServiceTest_testMasterNodeActive"));
@@ -100,7 +101,7 @@ public class CoordinatorServiceTest {
     }
 
     @Test
-    public void testSeaTunnelEngineRetryableExceptionOperationCanBeRetryByHazelcast() {
+    void testSeaTunnelEngineRetryableExceptionOperationCanBeRetryByHazelcast() {
 
         HazelcastInstanceImpl instance =
                 SeaTunnelServerStarter.createHazelcastInstance(
@@ -128,7 +129,7 @@ public class CoordinatorServiceTest {
     }
 
     @Test
-    public void testInvocationFutureUseCompletableFutureExecutor() {
+    void testInvocationFutureUseCompletableFutureExecutor() {
         HazelcastInstanceImpl instance =
                 SeaTunnelServerStarter.createHazelcastInstance(
                         TestUtils.getClusterName(
@@ -336,6 +337,40 @@ public class CoordinatorServiceTest {
                                                 .contains(jobInformation.jobId)));
     }
 
+    @Test
+    void testLogicalDAGConfig() {
+        JobInformation jobInformation =
+                submitJob(
+                        "test_logical_dag_config",
+                        "batch_fake_to_inmemory.conf",
+                        "test_logical_dag_config");
+        CoordinatorService coordinatorService = jobInformation.coordinatorService;
+        await().atMost(10000, TimeUnit.MILLISECONDS)
+                .untilAsserted(
+                        () -> {
+                            Assertions.assertEquals(
+                                    JobStatus.RUNNING,
+                                    coordinatorService.getJobStatus(jobInformation.jobId));
+                            JobMaster jobMaster =
+                                    coordinatorService.getJobMaster(jobInformation.jobId);
+                            Assertions.assertNotNull(jobMaster);
+                            Assertions.assertTrue(
+                                    jobMaster
+                                            .getRunningJobStateIMap()
+                                            .containsKey(jobInformation.jobId));
+                        });
+
+        JobDAGInfo logicalDAGInfo = coordinatorService.getJobInfo(jobInformation.jobId, false);
+        JobDAGInfo physicalDAGInfo = coordinatorService.getJobInfo(jobInformation.jobId, true);
+
+        System.out.println(logicalDAGInfo.getVertexInfoMap());
+        System.out.println(physicalDAGInfo.getVertexInfoMap());
+        Assertions.assertNotEquals(
+                logicalDAGInfo.getPipelineEdges(), physicalDAGInfo.getPipelineEdges());
+        Assertions.assertNotEquals(
+                logicalDAGInfo.getVertexInfoMap(), physicalDAGInfo.getVertexInfoMap());
+    }
+
     private void setDefaultConfigFile() {
         setConfigFile("seatunnel.yaml");
     }
@@ -391,7 +426,7 @@ public class CoordinatorServiceTest {
     }
 
     @Test
-    public void testClearCoordinatorService() {
+    void testClearCoordinatorService() {
         JobInformation jobInformation =
                 submitJob(
                         "CoordinatorServiceTest_testClearCoordinatorService",
@@ -443,7 +478,7 @@ public class CoordinatorServiceTest {
 
     @Test
     @Disabled("Disabled because we can't know when the master node switches in the unit tests")
-    public void testJobRestoreWhenMasterNodeSwitch() throws InterruptedException {
+    void testJobRestoreWhenMasterNodeSwitch() {
         HazelcastInstanceImpl instance1 =
                 SeaTunnelServerStarter.createHazelcastInstance(
                         TestUtils.getClusterName(
@@ -546,7 +581,7 @@ public class CoordinatorServiceTest {
     @SetEnvironmentVariable(
             key = "ST_DOCKER_MEMBER_LIST",
             value = "127.0.0.1,127.0.0.2,127.0.0.3,127.0.0.4")
-    public void testDockerEnvOverwrite() {
+    void testDockerEnvOverwrite() {
         SeaTunnelConfig seaTunnelConfig = ConfigProvider.locateAndGetSeaTunnelConfig();
         if (seaTunnelConfig
                 .getHazelcastConfig()
