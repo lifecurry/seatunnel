@@ -20,6 +20,7 @@ package org.apache.seatunnel.core.starter.seatunnel.command;
 import org.apache.seatunnel.shade.com.google.common.util.concurrent.ThreadFactoryBuilder;
 import org.apache.seatunnel.shade.org.apache.commons.lang3.StringUtils;
 
+import org.apache.seatunnel.api.event.Event;
 import org.apache.seatunnel.common.utils.DateTimeUtils;
 import org.apache.seatunnel.common.utils.StringFormatUtils;
 import org.apache.seatunnel.core.starter.command.Command;
@@ -30,6 +31,7 @@ import org.apache.seatunnel.core.starter.utils.FileUtils;
 import org.apache.seatunnel.engine.client.SeaTunnelClient;
 import org.apache.seatunnel.engine.client.job.ClientJobExecutionEnvironment;
 import org.apache.seatunnel.engine.client.job.ClientJobProxy;
+import org.apache.seatunnel.engine.client.job.JobEventRunner;
 import org.apache.seatunnel.engine.client.job.JobMetricsRunner;
 import org.apache.seatunnel.engine.client.job.JobStatusRunner;
 import org.apache.seatunnel.engine.common.Constant;
@@ -55,6 +57,7 @@ import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.Collections;
 import java.util.List;
+import java.util.Optional;
 import java.util.Random;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -83,6 +86,7 @@ public class ClientExecuteCommand implements Command<ClientCommandArgs> {
         LocalDateTime startTime = LocalDateTime.now();
         LocalDateTime endTime = LocalDateTime.now();
         SeaTunnelConfig seaTunnelConfig = ConfigProvider.locateAndGetSeaTunnelConfig();
+        Long jobId = null;
         try {
             String clusterName = clientCommandArgs.getClusterName();
             ClientConfig clientConfig = ConfigProvider.locateAndGetClientConfig();
@@ -157,7 +161,6 @@ public class ClientExecuteCommand implements Command<ClientCommandArgs> {
                                             ? Long.parseLong(clientCommandArgs.getCustomJobId())
                                             : null);
                 }
-
                 // get job start time
                 startTime = LocalDateTime.now();
                 // create job proxy
@@ -188,11 +191,11 @@ public class ClientExecuteCommand implements Command<ClientCommandArgs> {
                                             }
                                         }));
                 // get job id
-                long jobId = clientJobProxy.getJobId();
+                jobId = clientJobProxy.getJobId();
                 JobMetricsRunner jobMetricsRunner = new JobMetricsRunner(engineClient, jobId);
                 executorService =
                         Executors.newScheduledThreadPool(
-                                2,
+                                3,
                                 new ThreadFactoryBuilder()
                                         .setNameFormat("job-metrics-runner-%d")
                                         .setDaemon(true)
@@ -202,6 +205,15 @@ public class ClientExecuteCommand implements Command<ClientCommandArgs> {
                         0,
                         seaTunnelConfig.getEngineConfig().getPrintJobMetricsInfoInterval(),
                         TimeUnit.SECONDS);
+
+                JobEventRunner jobEventRunner =
+                        new JobEventRunner(engineClient.getJobClient(), jobId);
+                executorService.scheduleAtFixedRate(
+                        jobEventRunner,
+                        0,
+                        seaTunnelConfig.getEngineConfig().getPrintJobEventInfoInterval(),
+                        TimeUnit.SECONDS);
+                log.info("Init job event runner , job id : {}", jobId);
 
                 if (!isLocalMode) {
                     // LOCAL mode does not require running the job status runner
@@ -225,6 +237,11 @@ public class ClientExecuteCommand implements Command<ClientCommandArgs> {
         } catch (Exception e) {
             throw new CommandExecuteException("SeaTunnel job executed failed", e);
         } finally {
+
+            if (clientCommandArgs.isPrintJobEvent()) {
+                printEvent(jobId);
+            }
+
             if (jobMetricsSummary != null) {
                 // print job statistics information when job finished
                 log.info(
@@ -247,6 +264,25 @@ public class ClientExecuteCommand implements Command<ClientCommandArgs> {
                                         - jobMetricsSummary.getSinkWriteCount()));
             }
             closeClient();
+        }
+    }
+
+    private void printEvent(Long jobId) {
+        if (jobId == null) {
+            jobId =
+                    Optional.ofNullable(clientCommandArgs.getJobId())
+                            .map(Long::parseLong)
+                            .orElseGet(
+                                    () ->
+                                            Optional.ofNullable(clientCommandArgs.getCustomJobId())
+                                                    .map(Long::parseLong)
+                                                    .orElse(null));
+        }
+        if (jobId != null) {
+            List<Event> event = engineClient.getJobClient().getEvent(jobId);
+            event.forEach(e -> log.info("EventType: {}", e.getEventType()));
+        } else {
+            log.warn("JobId is null, can not get job event.");
         }
     }
 

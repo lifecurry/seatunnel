@@ -65,6 +65,7 @@ import org.apache.seatunnel.engine.server.dag.physical.PipelineLocation;
 import org.apache.seatunnel.engine.server.dag.physical.PlanUtils;
 import org.apache.seatunnel.engine.server.dag.physical.ResourceUtils;
 import org.apache.seatunnel.engine.server.dag.physical.SubPlan;
+import org.apache.seatunnel.engine.server.disruptor.JobEventDisruptor;
 import org.apache.seatunnel.engine.server.execution.TaskExecutionState;
 import org.apache.seatunnel.engine.server.execution.TaskGroupLocation;
 import org.apache.seatunnel.engine.server.metrics.JobMetricsUtil;
@@ -140,6 +141,7 @@ public class JobMaster {
 
     private SeaTunnelServer seaTunnelServer;
 
+    @Getter private JobEventDisruptor jobEventDisruptor;
     /**
      * we need store slot used by task in Hazelcast IMap and release or reuse it when a new master
      * node active.
@@ -208,6 +210,7 @@ public class JobMaster {
         this.engineConfig = engineConfig;
         this.seaTunnelServer = seaTunnelServer;
         this.releasedSlotWhenTaskGroupFinished = new ConcurrentHashMap<>();
+        this.jobEventDisruptor = new JobEventDisruptor(engineConfig.getEventQueueSize());
     }
 
     public synchronized void init(long initializationTimestamp, boolean restart) throws Exception {
@@ -742,6 +745,8 @@ public class JobMaster {
         checkpointManager.clearCheckpointIfNeed(physicalPlan.getJobStatus());
         jobHistoryService.storeJobInfo(jobImmutableInformation.getJobId(), getJobDAGInfo());
         jobHistoryService.storeFinishedJobState(this);
+        jobHistoryService.storeFinishedJobEvent(
+                jobImmutableInformation.getJobId(), jobEventDisruptor.storeJobHistory());
         removeJobIMap();
     }
 

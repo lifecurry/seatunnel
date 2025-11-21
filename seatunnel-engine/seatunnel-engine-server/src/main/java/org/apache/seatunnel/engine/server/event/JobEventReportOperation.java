@@ -19,7 +19,9 @@ package org.apache.seatunnel.engine.server.event;
 
 import org.apache.seatunnel.api.event.Event;
 import org.apache.seatunnel.api.event.EventProcessor;
+import org.apache.seatunnel.engine.server.CoordinatorService;
 import org.apache.seatunnel.engine.server.SeaTunnelServer;
+import org.apache.seatunnel.engine.server.master.JobMaster;
 import org.apache.seatunnel.engine.server.serializable.TaskDataSerializerHook;
 
 import com.hazelcast.nio.ObjectDataInput;
@@ -45,9 +47,12 @@ public class JobEventReportOperation extends Operation implements IdentifiedData
     @Override
     public void run() throws Exception {
         SeaTunnelServer server = getService();
-        EventProcessor processor = server.getCoordinatorService().getEventProcessor();
+        CoordinatorService coordinatorService = server.getCoordinatorService();
+        EventProcessor processor = coordinatorService.getEventProcessor();
         for (Event event : events) {
             processor.process(event);
+            JobMaster jobMaster = coordinatorService.getJobMaster(Long.parseLong(event.getJobId()));
+            jobMaster.getJobEventDisruptor().publish(event);
         }
     }
 

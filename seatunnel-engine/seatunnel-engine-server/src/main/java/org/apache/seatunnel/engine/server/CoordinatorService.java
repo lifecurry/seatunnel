@@ -79,6 +79,7 @@ import com.hazelcast.logging.ILogger;
 import com.hazelcast.map.IMap;
 import com.hazelcast.ringbuffer.Ringbuffer;
 import com.hazelcast.spi.impl.NodeEngineImpl;
+import lombok.Getter;
 import lombok.NonNull;
 
 import java.util.ArrayList;
@@ -150,7 +151,7 @@ public class CoordinatorService {
      * key: job id; <br>
      * value: job master;
      */
-    private final Map<Long, JobMaster> runningJobMasterMap = new ConcurrentHashMap<>();
+    @Getter private final Map<Long, JobMaster> runningJobMasterMap = new ConcurrentHashMap<>();
 
     private final PeekBlockingQueue<PendingJobInfo> pendingJobQueue =
             new PeekBlockingQueue<>(PendingJobInfo::getJobId);
@@ -409,6 +410,7 @@ public class CoordinatorService {
                         nodeEngine
                                 .getHazelcastInstance()
                                 .getMap(Constant.IMAP_FINISHED_JOB_VERTEX_INFO),
+                        nodeEngine.getHazelcastInstance().getMap(Constant.IMAP_FINISHED_JOB_EVENT),
                         engineConfig.getHistoryJobExpireMinutes());
         eventProcessor =
                 createJobEventProcessor(
