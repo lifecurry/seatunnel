@@ -17,8 +17,8 @@
 
 package org.apache.seatunnel.connectors.seatunnel.http.client;
 
+import org.apache.seatunnel.shade.com.fasterxml.jackson.core.type.TypeReference;
 import org.apache.seatunnel.shade.com.google.common.base.Strings;
-import org.apache.seatunnel.shade.com.typesafe.config.ConfigFactory;
 import org.apache.seatunnel.shade.org.apache.commons.lang3.StringUtils;
 import org.apache.seatunnel.shade.org.apache.commons.lang3.exception.ExceptionUtils;
 
@@ -67,7 +67,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
-import java.util.stream.Collectors;
 
 @Slf4j
 public class HttpClientProvider implements AutoCloseable {
@@ -128,13 +127,7 @@ public class HttpClientProvider implements AutoCloseable {
         Map<String, Object> bodyMap = new HashMap<>();
         // If body is set but bodyMap is not, convert body to bodyMap
         if (!Strings.isNullOrEmpty(body)) {
-            bodyMap =
-                    ConfigFactory.parseString(body).entrySet().stream()
-                            .collect(
-                                    Collectors.toMap(
-                                            Map.Entry::getKey,
-                                            entry -> entry.getValue().unwrapped(),
-                                            (v1, v2) -> v2));
+            bodyMap = parseBodyToMap(body);
         }
 
         // convert method option to uppercase
@@ -520,6 +513,18 @@ public class HttpClientProvider implements AutoCloseable {
         StringEntity entity = new StringEntity(body, ContentType.APPLICATION_JSON);
         entity.setContentEncoding(new BasicHeader(HTTP.CONTENT_TYPE, APPLICATION_JSON));
         request.setEntity(entity);
+    }
+
+    private static Map<String, Object> parseBodyToMap(String body) {
+        if (Strings.isNullOrEmpty(body)) {
+            return Collections.emptyMap();
+        }
+        try {
+            return JsonUtils.parseObject(body, new TypeReference<Map<String, Object>>() {});
+        } catch (Exception e) {
+            log.warn("Failed to parse body as JSON, treating as empty map. Body: {}", body, e);
+            return Collections.emptyMap();
+        }
     }
 
     @Override
