@@ -17,6 +17,8 @@
 
 package org.apache.seatunnel.engine.e2e.k8s;
 
+import org.apache.seatunnel.e2e.common.util.MavenJarUtil;
+
 import org.apache.maven.model.Model;
 import org.apache.maven.model.io.xpp3.MavenXpp3Reader;
 
@@ -184,10 +186,8 @@ public class KubernetesIT {
                 Paths.get(targetPath + "/config/hazelcast-client.yaml"),
                 StandardCopyOption.REPLACE_EXISTING);
         Files.copy(
-                Paths.get(
-                        PROJECT_ROOT_PATH
-                                + "/seatunnel-shade/seatunnel-hadoop3-3.1.4-uber/target/seatunnel-hadoop3-3.1.4-uber.jar"),
-                Paths.get(targetPath + "/jars/seatunnel-hadoop3-3.1.4-uber.jar"),
+                Paths.get(MavenJarUtil.getHadoop3UberJarPath()),
+                Paths.get(targetPath + "/jars/seatunnel-shade-hadoop3-uber-3.1.4-2.3.13.jar"),
                 StandardCopyOption.REPLACE_EXISTING);
         Files.copy(
                 Paths.get(
