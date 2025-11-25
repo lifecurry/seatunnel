@@ -44,38 +44,39 @@ They can be downloaded via install-plugin.sh or from the Maven central repositor
 
 ## Source Options
 
-| Name                          |  Type   | Required | Default     | Description                                                                                                                                                                   |
-|-------------------------------|---------|----------|-------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| url                           | String  | Yes      | -           | Http request url.                                                                                                                                                             |
-| schema                        | Config  | No       | -           | Http and seatunnel data structure mapping                                                                                                                                     |
-| schema.fields                 | Config  | No       | -           | The schema fields of upstream data                                                                                                                                            |
-| json_field                    | Config  | No       | -           | This parameter helps you configure the schema,so this parameter must be used with schema.                                                                                     |
-| pageing                       | Config  | No       | -           | This parameter is used for paging queries                                                                                                                                     |
-| pageing.page_field            | String  | No       | -           | This parameter is used to specify the page field name in the request. It can be used in headers, params, or body with placeholders like ${page_field}.                        |
-| pageing.use_placeholder_replacement | Boolean | No | false | If true, use placeholder replacement (${field}) for headers, parameters and body values, otherwise use key-based replacement.                                                 |
-| pageing.total_page_size       | Int     | No       | -           | This parameter is used to control the total number of pages                                                                                                                   |
-| pageing.batch_size            | Int     | No       | -           | The batch size returned per request is used to determine whether to continue when the total number of pages is unknown                                                        |
-| pageing.start_page_number     | Int     | No       | 1           | Specify the page number from which synchronization starts                                                                                                                     |
-| pageing.page_type             | String  | No       | PageNumber  | this parameter is used to specify the page type ,or PageNumber if not set, only support `PageNumber` and `Cursor`.                                  |
-| pageing.cursor_field          | String  | No       | -           | this parameter is used to specify the Cursor field name in the request parameter.                                                                                       |
-| pageing.cursor_response_field | String  | No       | -           | This parameter specifies the field in the response from which the cursor is retrieved.                                                                                        |
-| content_json                  | String  | No       | -           | This parameter can get some json data.If you only need the data in the 'book' section, configure `content_field = "$.store.book.*"`.                                          |
-| format                        | String  | No       | text        | The format of upstream data, now only support `json` `text`, default `text`.                                                                                                  |
-| method                        | String  | No       | get         | Http request method, only supports GET, POST method.                                                                                                                          |
-| headers                       | Map     | No       | -           | Http headers.                                                                                                                                                                 |
-| params                        | Map     | No       | -           | Http params.                                                                                                                                                                  |
-| body                          | String  | No       | -           | Http body,the program will automatically add http header application/json,body is jsonbody.                                                                                   |
-| poll_interval_millis          | Int     | No       | -           | Request http api interval(millis) in stream mode.                                                                                                                             |
-| retry                         | Int     | No       | -           | The max retry times if request http return to `IOException`.                                                                                                                  |
-| retry_backoff_multiplier_ms   | Int     | No       | 100         | The retry-backoff times(millis) multiplier if request http failed.                                                                                                            |
-| retry_backoff_max_ms          | Int     | No       | 10000       | The maximum retry-backoff times(millis) if request http failed                                                                                                                |
-| enable_multi_lines            | Boolean | No       | false       |                                                                                                                                                                               |
-| connect_timeout_ms            | Int     | No       | 12000       | Connection timeout setting, default 12s.                                                                                                                                      |
-| socket_timeout_ms             | Int     | No       | 60000       | Socket timeout setting, default 60s.                                                                                                                                          |
-| common-options                |         | No       | -           | Source plugin common parameters, please refer to [Source Common Options](../source-common-options.md) for details                                                             |
+| Name                          |  Type   | Required | Default     | Description                                                                                                                                                                       |
+|-------------------------------|---------|----------|-------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| url                           | String  | Yes      | -           | Http request url.                                                                                                                                                                 |
+| schema                        | Config  | No       | -           | Http and seatunnel data structure mapping                                                                                                                                         |
+| schema.fields                 | Config  | No       | -           | The schema fields of upstream data                                                                                                                                                |
+| json_field                    | Config  | No       | -           | This parameter helps you configure the schema,so this parameter must be used with schema.                                                                                         |
+| pageing                       | Config  | No       | -           | This parameter is used for paging queries                                                                                                                                         |
+| pageing.page_field            | String  | No       | -           | This parameter is used to specify the page field name in the request. It can be used in headers, params, or body with placeholders like ${page_field}.                            |
+| pageing.use_placeholder_replacement | Boolean | No | false | If true, use placeholder replacement (${field}) for headers, parameters and body values, otherwise use key-based replacement.                                                     |
+| pageing.total_page_size       | Int     | No       | -           | This parameter is used to control the total number of pages                                                                                                                       |
+| pageing.batch_size            | Int     | No       | -           | The batch size returned per request is used to determine whether to continue when the total number of pages is unknown                                                            |
+| pageing.start_page_number     | Int     | No       | 1           | Specify the page number from which synchronization starts                                                                                                                         |
+| pageing.page_type             | String  | No       | PageNumber  | this parameter is used to specify the page type ,or PageNumber if not set, only support `PageNumber` and `Cursor`.                                                                |
+| pageing.cursor_field          | String  | No       | -           | this parameter is used to specify the Cursor field name in the request parameter.                                                                                                 |
+| pageing.cursor_response_field | String  | No       | -           | This parameter specifies the field in the response from which the cursor is retrieved.                                                                                            |
+| content_json                  | String  | No       | -           | This parameter can get some json data.If you only need the data in the 'book' section, configure `content_field = "$.store.book.*"`.                                              |
+| format                        | String  | No       | text        | The format of upstream data, now only support `json` `text`, default `text`.                                                                                                      |
+| method                        | String  | No       | get         | Http request method, only supports GET, POST method.                                                                                                                              |
+| headers                       | Map     | No       | -           | Http headers.                                                                                                                                                                     |
+| params                        | Map     | No       | -           | Http params.                                                                                                                                                                      |
+| body                          | String  | No       | -           | Http body,the program will automatically add http header application/json,body is jsonbody.                                                                                       |
+| poll_interval_millis          | Int     | No       | -           | Request http api interval(millis) in stream mode.                                                                                                                                 |
+| retry                         | Int     | No       | -           | The max retry times if request http return to `IOException`.                                                                                                                      |
+| retry_backoff_multiplier_ms   | Int     | No       | 100         | The retry-backoff times(millis) multiplier if request http failed.                                                                                                                |
+| retry_backoff_max_ms          | Int     | No       | 10000       | The maximum retry-backoff times(millis) if request http failed                                                                                                                    |
+| enable_multi_lines            | Boolean | No       | false       |                                                                                                                                                                                   |
+| connect_timeout_ms            | Int     | No       | 12000       | Connection timeout setting, default 12s.                                                                                                                                          |
+| socket_timeout_ms             | Int     | No       | 60000       | Socket timeout setting, default 60s.                                                                                                                                              |
+| common-options                |         | No       | -           | Source plugin common parameters, please refer to [Source Common Options](../source-common-options.md) for details                                                                 |
 | keep_params_as_form           |    Boolean  | No       | false       | Whether the params are submitted according to the form, used for compatibility with legacy behaviors. When true, the value of the params parameter is submitted through the form. |
-| keep_page_param_as_http_param |    Boolean  | No       | false       | Whether to set the paging parameters to params. For compatibility with legacy behaviors.|
-| json_filed_missed_return_null         |    Boolean     | No       | false       | When the json field is missing, set true return null else error.|
+| keep_page_param_as_http_param |    Boolean  | No       | false       | Whether to set the paging parameters to params. For compatibility with legacy behaviors.                                                                                          |
+| json_filed_missed_return_null         |    Boolean     | No       | false       | When the json field is missing, set true return null else error.                                                                                                                  |
+| custom_signature_code         | String  | No       | -           | This parameter is the Java code for the user-implemented custom signature algorithm of the http request.                                                                       |
 
 
 ## How to Create a Http Data Synchronization Jobs
@@ -366,6 +367,64 @@ source {
 
 - Test data can be found at this link [mockserver-config.json](seatunnel-e2e/seatunnel-connector-v2-e2e/connector-http-e2e/src/test/resources/mockserver-config.json)
 - See this link for task configuration [http_jsonpath_to_assert.conf](seatunnel-e2e/seatunnel-connector-v2-e2e/connector-http-e2e/src/test/resources/http_jsonpath_to_assert.conf).
+
+### custom_signature_code
+It provides a programmable way to handle custom signatures in http requests, currently supporting only Java-based implementation.
+
+:::tip
+
+important clause
+You need to ensure the security of your service and prevent attackers from uploading destructive code
+
+:::
+
+In the source code, you must implement one public method:
+- `public HttpParameter HttpSignature(HttpParameter httpParameter)`
+
+The httpParameter already contains all the parameters required for the HTTP request. Please refrain from modifying the parameter content arbitrarily. Only add the signature content according to the signature logic required by the HTTP API interface, and return the rest as-is.
+
+If there are third-party dependency packages, please place them in ${SEATUNNEL_HOME}/lib, if you use spark or flink, you need to put it under the libs of the corresponding service. You need restart the server to load the lib file.
+
+#### Example 1: api need dynamic token
+
+```hocon
+env {
+  parallelism = 1
+  job.mode = "BATCH"
+}
+
+source {
+  Http {
+    plugin_output = "http"
+    url = "http://mockserver:1080/query/custom_sign"
+    method = "GET"
+    format = "json"
+    json_field = {
+          name = "$.data[*].name"
+          age = "$.data[*].age"
+        }
+
+   custom_signature_code = """
+        import org.apache.seatunnel.connectors.seatunnel.http.config.HttpParameter;
+        import java.util.Map;
+        import java.util.HashMap;
+
+   		public HttpParameter HttpSignature( HttpParameter httpParameter) {
+            Map<String, String> params = new HashMap();
+            //signature logic 
+            String signature = "custom_sign_token";
+            params.put("token", signature)
+            httpParameter.setParams(params);
+            return httpParameter;
+            }
+   """
+   }
+}
+
+sink {}
+
+
+```
 
 ### pageing
 The current supported pagination type are `PageNumber` and `Cursor`.
