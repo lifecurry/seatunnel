@@ -17,19 +17,31 @@
 
 package org.apache.seatunnel.e2e.connector.file.s3;
 
+import org.apache.seatunnel.e2e.common.TestResource;
 import org.apache.seatunnel.e2e.common.TestSuiteBase;
 import org.apache.seatunnel.e2e.common.container.ContainerExtendedFactory;
+import org.apache.seatunnel.e2e.common.container.EngineType;
 import org.apache.seatunnel.e2e.common.container.TestContainer;
 import org.apache.seatunnel.e2e.common.container.TestHelper;
+import org.apache.seatunnel.e2e.common.junit.DisabledOnContainer;
 import org.apache.seatunnel.e2e.common.junit.TestContainerExtension;
 import org.apache.seatunnel.e2e.common.util.ContainerUtil;
 
 import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.TestTemplate;
 import org.testcontainers.containers.Container;
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.containers.output.Slf4jLogConsumer;
+import org.testcontainers.containers.wait.strategy.Wait;
+import org.testcontainers.utility.DockerImageName;
 
+import com.github.dockerjava.api.model.ExposedPort;
+import com.github.dockerjava.api.model.PortBinding;
+import com.github.dockerjava.api.model.Ports;
 import io.airlift.compress.lzo.LzopCodec;
+import lombok.extern.slf4j.Slf4j;
 
 import java.io.File;
 import java.io.IOException;
@@ -38,13 +50,54 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
-@Disabled("have no s3 environment to run this test")
-public class S3FileIT extends TestSuiteBase {
+@DisabledOnContainer(
+        value = {},
+        type = {EngineType.SPARK},
+        disabledReason =
+                "1.The apache-compress version is not compatible with apache-poi. 2.Spark Engine is not compatible with commons-net")
+@Slf4j
+public class S3FileIT extends TestSuiteBase implements TestResource {
+    private GenericContainer<?> s3Container;
+
+    private static final String MINIO_IMAGE = "minio/minio:latest";
+
+    private static final int S3_PORT = 9000;
+
+    private static final String S3_CONTAINER_HOST = "s3";
 
     public static final String S3_SDK_DOWNLOAD =
             "https://repo1.maven.org/maven2/com/amazonaws/aws-java-sdk-bundle/1.11.271/aws-java-sdk-bundle-1.11.271.jar";
     public static final String HADOOP_S3_DOWNLOAD =
             "https://repo1.maven.org/maven2/org/apache/hadoop/hadoop-aws/3.1.4/hadoop-aws-3.1.4.jar";
+
+    @BeforeAll
+    @Override
+    public void startUp() throws Exception {
+        s3Container =
+                new GenericContainer<>(DockerImageName.parse(MINIO_IMAGE))
+                        .withNetwork(NETWORK)
+                        .withExposedPorts(S3_PORT)
+                        .withNetworkAliases(S3_CONTAINER_HOST)
+                        .withCreateContainerCmdModifier(
+                                cmd ->
+                                        cmd.withPortBindings(
+                                                new PortBinding(
+                                                        Ports.Binding.bindPort(S3_PORT),
+                                                        new ExposedPort(S3_PORT))))
+                        .withLogConsumer(new Slf4jLogConsumer(log))
+                        .withEnv("MINIO_ROOT_USER", "minioadmin")
+                        .withEnv("MINIO_ROOT_PASSWORD", "minioadmin")
+                        .withCommand("server", "/data")
+                        .waitingFor(Wait.forLogMessage(".*", 1));
+        s3Container.start();
+    }
+
+    @Override
+    public void tearDown() throws Exception {
+        if (s3Container != null) {
+            s3Container.close();
+        }
+    }
 
     @TestContainerExtension
     private final ContainerExtendedFactory extendedFactory =
@@ -66,55 +119,87 @@ public class S3FileIT extends TestSuiteBase {
                 Assertions.assertEquals(0, extraCommands.getExitCode());
             };
 
+    @TestTemplate
+    public void testS3ToAssertForJsonFilter(TestContainer container)
+            throws IOException, InterruptedException {
+
+        // Copy test files to s3
+        S3Utils s3Utils = new S3Utils();
+
+        S3Utils.uploadTestFiles(
+                "/json/e2e.json",
+                "test/seatunnel/read/filter/json/name=tyrantlucifer/hobby=codin/e2e.json",
+                true);
+
+        S3Utils.uploadTestFiles(
+                "/json/e2e.json",
+                "test/seatunnel/read/filter/json2025/name=tyrantlucifer/hobby=codin/e2e.json",
+                true);
+
+        S3Utils.uploadTestFiles(
+                "/text/e2e.txt",
+                "test/seatunnel/read/filter/json2025/name=tyrantlucifer/hobby=codin/e2e_2025.txt",
+                true);
+
+        S3Utils.uploadTestFiles(
+                "/json/e2e.json",
+                "test/seatunnel/read/filter/json2024/name=tyrantlucifer/hobby=codin/e2e_2024.json",
+                true);
+
+        S3Utils.uploadTestFiles(
+                "/text/e2e.txt",
+                "test/seatunnel/read/filter/text/name=tyrantlucifer/hobby=codin/e2e.txt",
+                true);
+        TestHelper helper = new TestHelper(container);
+        // -----filter based on the file directory at the same time, the expression needs to start
+        // with `path`--------
+        helper.execute("/json/s3_to_access_for_json_path_filter.conf");
+
+        // -------filter based on file names, just simply write the regular file names--------
+        helper.execute("/json/s3_to_access_for_json_name_filter.conf");
+    }
+
     /** Copy data files to s3 */
     @TestTemplate
+    @Disabled
     public void testS3FileReadAndWrite(TestContainer container)
             throws IOException, InterruptedException {
         // Copy test files to s3
-        S3Utils s3Utils = new S3Utils();
-        try {
-            s3Utils.uploadTestFiles(
-                    "/json/e2e.json",
-                    "test/seatunnel/read/json/name=tyrantlucifer/hobby=coding/e2e.json",
-                    true);
-            Path jsonLzo = convertToLzoFile(ContainerUtil.getResourcesFile("/json/e2e.json"));
-            s3Utils.uploadTestFiles(
-                    jsonLzo.toString(), "test/seatunnel/read/lzo_json/e2e.json", false);
-            s3Utils.uploadTestFiles(
-                    "/text/e2e.txt",
-                    "test/seatunnel/read/text/name=tyrantlucifer/hobby=coding/e2e.txt",
-                    true);
-            s3Utils.uploadTestFiles(
-                    "/text/e2e_delimiter.txt", "test/seatunnel/read/text_delimiter/e2e.txt", true);
-            s3Utils.uploadTestFiles(
-                    "/text/e2e_time_format.txt",
-                    "test/seatunnel/read/text_time_format/e2e.txt",
-                    true);
-            Path txtLzo = convertToLzoFile(ContainerUtil.getResourcesFile("/text/e2e.txt"));
-            s3Utils.uploadTestFiles(
-                    txtLzo.toString(), "test/seatunnel/read/lzo_text/e2e.txt", false);
-            s3Utils.uploadTestFiles(
-                    "/excel/e2e.xlsx",
-                    "test/seatunnel/read/excel/name=tyrantlucifer/hobby=coding/e2e.xlsx",
-                    true);
-            s3Utils.uploadTestFiles(
-                    "/orc/e2e.orc",
-                    "test/seatunnel/read/orc/name=tyrantlucifer/hobby=coding/e2e.orc",
-                    true);
-            s3Utils.uploadTestFiles(
-                    "/parquet/e2e.parquet",
-                    "test/seatunnel/read/parquet/name=tyrantlucifer/hobby=coding/e2e.parquet",
-                    true);
-            s3Utils.uploadTestFiles(
-                    "/excel/e2e.xlsx",
-                    "test/seatunnel/read/excel_filter/name=tyrantlucifer/hobby=coding/e2e_filter.xlsx",
-                    true);
-            s3Utils.uploadTestFiles(
-                    "/text/e2e-text.zip", "test/seatunnel/read/text_zip/e2e-text.zip", true);
-            s3Utils.createDir("tmp/fake_empty");
-        } finally {
-            s3Utils.close();
-        }
+        S3Utils.uploadTestFiles(
+                "/json/e2e.json",
+                "test/seatunnel/read/json/name=tyrantlucifer/hobby=coding/e2e.json",
+                true);
+        Path jsonLzo = convertToLzoFile(ContainerUtil.getResourcesFile("/json/e2e.json"));
+        S3Utils.uploadTestFiles(jsonLzo.toString(), "test/seatunnel/read/lzo_json/e2e.json", false);
+        S3Utils.uploadTestFiles(
+                "/text/e2e.txt",
+                "test/seatunnel/read/text/name=tyrantlucifer/hobby=coding/e2e.txt",
+                true);
+        S3Utils.uploadTestFiles(
+                "/text/e2e_delimiter.txt", "test/seatunnel/read/text_delimiter/e2e.txt", true);
+        S3Utils.uploadTestFiles(
+                "/text/e2e_time_format.txt", "test/seatunnel/read/text_time_format/e2e.txt", true);
+        Path txtLzo = convertToLzoFile(ContainerUtil.getResourcesFile("/text/e2e.txt"));
+        S3Utils.uploadTestFiles(txtLzo.toString(), "test/seatunnel/read/lzo_text/e2e.txt", false);
+        S3Utils.uploadTestFiles(
+                "/excel/e2e.xlsx",
+                "test/seatunnel/read/excel/name=tyrantlucifer/hobby=coding/e2e.xlsx",
+                true);
+        S3Utils.uploadTestFiles(
+                "/orc/e2e.orc",
+                "test/seatunnel/read/orc/name=tyrantlucifer/hobby=coding/e2e.orc",
+                true);
+        S3Utils.uploadTestFiles(
+                "/parquet/e2e.parquet",
+                "test/seatunnel/read/parquet/name=tyrantlucifer/hobby=coding/e2e.parquet",
+                true);
+        S3Utils.uploadTestFiles(
+                "/excel/e2e.xlsx",
+                "test/seatunnel/read/excel_filter/name=tyrantlucifer/hobby=coding/e2e_filter.xlsx",
+                true);
+        S3Utils.uploadTestFiles(
+                "/text/e2e-text.zip", "test/seatunnel/read/text_zip/e2e-text.zip", true);
+        S3Utils.createDir("tmp/fake_empty");
 
         TestHelper helper = new TestHelper(container);
 
