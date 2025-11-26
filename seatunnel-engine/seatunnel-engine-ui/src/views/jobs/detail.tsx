@@ -53,7 +53,11 @@ export default defineComponent({
       Object.assign(job, res)
       clearInterval(timer)
       const d = parse(res.createTime, 'yyyy-MM-dd HH:mm:ss', new Date())
-      duration.value = getRemainTime(Math.abs(Date.now() - d.getTime()))
+      let e = Date.now()
+      if (res.finishTime) {
+          e = parse(res.finishTime, 'yyyy-MM-dd HH:mm:ss', new Date()).getTime()
+      }
+      duration.value = getRemainTime(Math.abs(e - d.getTime()))
       if (isTerminalState(job.jobStatus)) {
         clearTimeout(fetchTimer)
         return
@@ -94,26 +98,26 @@ export default defineComponent({
     const sourceCell = (
       row: Vertex,
       key:
-        | 'TableSourceReceivedBytes'
-        | 'TableSourceReceivedCount'
-        | 'TableSourceReceivedQPS'
-        | 'TableSourceReceivedBytesPerSeconds'
+        | 'SourceReceivedBytes'
+        | 'SourceReceivedCount'
+        | 'SourceReceivedQPS'
+        | 'SourceReceivedBytesPerSeconds'
     ) => {
       if (row.type === 'source') {
-        return row.tablePaths.reduce((s, path) => s + Number(job.metrics?.[key][path]), 0)
+        return row.tablePaths.reduce((s, path) => s + Number(job.metrics?.[key]), 0)
       }
       return 0
     }
     const sinkCell = (
       row: Vertex,
       key:
-        | 'TableSinkWriteBytes'
-        | 'TableSinkWriteCount'
-        | 'TableSinkWriteQPS'
-        | 'TableSinkWriteBytesPerSeconds'
+        | 'SinkWriteBytes'
+        | 'SinkWriteCount'
+        | 'SinkWriteQPS'
+        | 'SinkWriteBytesPerSeconds'
     ) => {
       if (row.type === 'sink') {
-        return row.tablePaths.reduce((s, path) => s + Number(job.metrics?.[key][path]), 0)
+        return row.tablePaths.reduce((s, path) => s + Number(job.metrics?.[key]), 0)
       }
       return 0
     }
@@ -125,42 +129,42 @@ export default defineComponent({
       {
         title: 'Received Bytes',
         key: 'key',
-        render: (row) => sourceCell(row, 'TableSourceReceivedBytes')
+        render: (row) => sourceCell(row, 'SourceReceivedBytes')
       },
       {
         title: 'Write Bytes',
         key: 'key',
-        render: (row) => sinkCell(row, 'TableSinkWriteBytes')
+        render: (row) => sinkCell(row, 'SinkWriteBytes')
       },
       {
         title: 'Received Count',
         key: 'key',
-        render: (row) => sourceCell(row, 'TableSourceReceivedCount')
+        render: (row) => sourceCell(row, 'SourceReceivedCount')
       },
       {
         title: 'Write Count',
         key: 'key',
-        render: (row) => sinkCell(row, 'TableSinkWriteCount')
+        render: (row) => sinkCell(row, 'SinkWriteCount')
       },
       {
         title: 'Received QPS',
         key: 'key',
-        render: (row) => sourceCell(row, 'TableSourceReceivedQPS')
+        render: (row) => sourceCell(row, 'SourceReceivedQPS')
       },
       {
         title: 'Write QPS',
         key: 'key',
-        render: (row) => sinkCell(row, 'TableSinkWriteQPS')
+        render: (row) => sinkCell(row, 'SinkWriteQPS')
       },
       {
         title: 'Received Bytes PerSecond',
         key: 'key',
-        render: (row) => sourceCell(row, 'TableSourceReceivedBytesPerSeconds')
+        render: (row) => sourceCell(row, 'SourceReceivedBytesPerSeconds')
       },
       {
         title: 'Write Bytes PerSecond',
         key: 'key',
-        render: (row) => sinkCell(row, 'TableSinkWriteBytesPerSeconds')
+        render: (row) => sinkCell(row, 'SinkWriteBytesPerSeconds')
       }
     ]
 
