@@ -189,7 +189,72 @@ seatunnel:
     classloader-cache-mode: true
 ```
 
-### 4.6 Persistence Configuration of IMap (This parameter is invalid on the Worker node)
+### 4.6 Parallelism Inference Configuration (This parameter is invalid on the Worker node)
+
+SeaTunnel Engine supports automatic parallelism inference for sources that implement the `SupportParallelismInference` interface (e.g., Paimon connector). When enabled, the engine will automatically determine the optimal parallelism based on data characteristics instead of using a fixed parallelism value.
+
+**enabled**
+
+Whether to enable automatic parallelism inference. When enabled, sources that support parallelism inference will automatically calculate the optimal parallelism based on their data characteristics.
+
+Default: `false`
+
+**max-parallelism**
+
+The maximum limit for inferred parallelism. 
+
+Default: `64`
+
+**Server-Level Configuration Example**
+
+Configure in `seatunnel.yaml`:
+
+```yaml
+seatunnel:
+  engine:
+    parallelism-inference:
+      enabled: true
+      max-parallelism: 100
+```
+
+**Job-Level Configuration Example**
+
+Configure in the job config `env` block:
+
+```hocon
+env {
+  # Enable parallelism inference
+  parallelism.inference.enabled = true
+  # Set maximum parallelism
+  parallelism.inference.max-parallelism = 50
+}
+
+source {
+  Paimon {
+    warehouse = "hdfs://localhost:9000/paimon"
+    database = "default"
+    table = "users"
+  }
+}
+```
+
+Note:
+
+Parallelism configuration follows this priority order (from highest to lowest):
+
+1. **`env.parallelism` at Job Level**: If set in the job's `env` block, this value will be used
+2. **Parallelism Inference**: If parallelism inference is enabled and the source supports inference, the inferred parallelism will be used (limited by `max-parallelism`)
+
+   - **Job-level (env configuration) has higher priority**:
+     - `env.parallelism.inference.enabled` overrides `parallelism-inference.enabled` in `seatunnel.yaml`
+     - `env.parallelism.inference.max-parallelism` overrides `parallelism-inference.max-parallelism` in `seatunnel.yaml`
+   - **Server-level (seatunnel.yaml) serves as default configuration**:
+     - Used when not specified in job configuration
+     - Suitable for setting unified default behavior for all jobs
+
+3. **Default Parallelism**: If none of the above are configured, the default value of `1` is used
+
+### 4.7 Persistence Configuration of IMap (This parameter is invalid on the Worker node)
 
 :::tip
 

@@ -192,7 +192,73 @@ seatunnel:
     classloader-cache-mode: true
 ```
 
-### 4.6 IMap持久化配置(该参数在Worker节点无效)
+### 4.6 并行度推断配置(该参数在Worker节点无效)
+
+SeaTunnel Engine 支持对实现了 `SupportParallelismInference` 接口的数据源（例如 Paimon 连接器）进行自动并行度推断。启用后，引擎将根据数据特征自动确定最佳并行度，而不是使用固定的并行度值。
+
+**enabled**
+
+是否启用自动并行度推断。启用后，支持并行度推断的数据源将根据其数据特征自动计算最佳并行度。
+
+默认值：`false`
+
+**max-parallelism**
+
+并行度推断的最大限制。即使推断出的并行度更高，也会被限制在此值以内。这有助于防止资源过度使用。
+
+默认值：`64`
+
+**服务器级别配置示例**
+
+在 `seatunnel.yaml` 中配置：
+
+```yaml
+seatunnel:
+  engine:
+    parallelism-inference:
+      enabled: true
+      max-parallelism: 100
+```
+
+**作业级别配置示例**
+
+在作业配置文件的 `env` 块中配置：
+
+```hocon
+env {
+  # 启用并行度推断
+  parallelism.inference.enabled = true
+  # 设置最大并行度
+  parallelism.inference.max-parallelism = 50
+}
+
+source {
+  Paimon {
+    warehouse = "hdfs://localhost:9000/paimon"
+    database = "default"
+    table = "users"
+  }
+}
+```
+
+注意：
+
+并行度配置遵循以下优先级顺序（从高到低）：
+
+1. **作业级别的 `env.parallelism`**：如果在作业配置的 `env` 块中设置了 `parallelism`，将使用该值
+2. **并行度推断**：如果启用了并行度推断且数据源支持推断，将使用推断出的并行度（受 `max-parallelism` 限制）
+
+   - **作业级别（env 配置）优先级更高**：
+     - `env.parallelism.inference.enabled` 会覆盖 `seatunnel.yaml` 中的 `parallelism-inference.enabled`
+     - `env.parallelism.inference.max-parallelism` 会覆盖 `seatunnel.yaml` 中的 `parallelism-inference.max-parallelism`
+   - **服务器级别（seatunnel.yaml）作为默认配置**：
+     - 当作业配置中未指定时，使用服务器级别的配置
+     - 适合为所有作业设置统一的默认行为
+
+3. **默认并行度**：如果以上都未配置，使用默认值 `1`
+
+
+### 4.7 IMap持久化配置(该参数在Worker节点无效)
 
 :::tip
 
