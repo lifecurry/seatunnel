@@ -107,6 +107,7 @@ public class ProtobufToRowConverter implements Serializable {
             case DATE:
             case DECIMAL:
             case TIMESTAMP:
+            case TIMESTAMP_TZ:
                 return val;
             case BYTES:
                 return ((ByteString) val).toByteArray();
