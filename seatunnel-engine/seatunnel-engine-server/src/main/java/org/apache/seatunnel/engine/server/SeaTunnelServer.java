@@ -30,6 +30,8 @@ import org.apache.seatunnel.engine.server.execution.ExecutionState;
 import org.apache.seatunnel.engine.server.execution.TaskGroupLocation;
 import org.apache.seatunnel.engine.server.execution.TaskLocation;
 import org.apache.seatunnel.engine.server.metrics.SeaTunnelMetricsContext;
+import org.apache.seatunnel.engine.server.persistence.MapStoreConfigFactory;
+import org.apache.seatunnel.engine.server.rocksdb.RocksDBService;
 import org.apache.seatunnel.engine.server.service.jar.ConnectorPackageService;
 import org.apache.seatunnel.engine.server.service.slot.DefaultSlotService;
 import org.apache.seatunnel.engine.server.service.slot.SlotService;
@@ -63,6 +65,8 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
+import static org.apache.seatunnel.engine.server.rocksdb.RocksDBStateBackend.DB_PATH;
+
 @Slf4j
 public class SeaTunnelServer
         implements ManagedService, MembershipAwareService, LiveOperationsTracker {
@@ -94,6 +98,7 @@ public class SeaTunnelServer
     private ScheduledExecutorService monitorService;
     private JettyService jettyService;
     private TaskLogManagerService taskLogManagerService;
+    private RocksDBService rocksDBService;
 
     @Getter private SeaTunnelHealthMonitor seaTunnelHealthMonitor;
 
@@ -192,6 +197,23 @@ public class SeaTunnelServer
                 0,
                 seaTunnelConfig.getEngineConfig().getPrintExecutionInfoInterval(),
                 TimeUnit.SECONDS);
+        if (rocksDBService == null) {
+            try {
+                String safeAddress =
+                        nodeEngine.getThisAddress().toString().replaceAll("[^A-Za-z0-9._-]", "_");
+                String dbPath = DB_PATH + "_" + safeAddress;
+
+                this.rocksDBService =
+                        new RocksDBService(
+                                dbPath,
+                                MapStoreConfigFactory.createMapStoreConfig(
+                                        seaTunnelConfig.getEngineConfig().getMapStoreConfig(),
+                                        nodeEngine.getHazelcastInstance()));
+            } catch (Exception e) {
+                LOGGER.severe("Failed to initialize RocksDB state backend: " + e.getMessage());
+                throw new SeaTunnelEngineException("Failed to init RocksDBStateBackend", e);
+            }
+        }
     }
 
     private void startWorker() {
@@ -230,6 +252,10 @@ public class SeaTunnelServer
 
         if (eventService != null) {
             eventService.shutdownNow();
+        }
+
+        if (rocksDBService != null) {
+            rocksDBService.close(false);
         }
     }
 
@@ -301,6 +327,10 @@ public class SeaTunnelServer
 
     public ClassLoaderService getClassLoaderService() {
         return classLoaderService;
+    }
+
+    public RocksDBService getRocksDBService() {
+        return rocksDBService;
     }
 
     /**

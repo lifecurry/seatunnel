@@ -20,8 +20,8 @@ package org.apache.seatunnel.engine.server.persistence;
 import org.apache.seatunnel.shade.com.google.common.collect.Maps;
 
 import org.apache.seatunnel.engine.common.utils.FactoryUtil;
-import org.apache.seatunnel.engine.imap.storage.api.IMapStorage;
-import org.apache.seatunnel.engine.imap.storage.api.IMapStorageFactory;
+import org.apache.seatunnel.engine.imap.storage.api.RocksDBStorage;
+import org.apache.seatunnel.engine.imap.storage.api.RocksDBStorageFactory;
 
 import com.hazelcast.core.HazelcastInstance;
 import com.hazelcast.map.MapLoaderLifecycleSupport;
@@ -36,7 +36,7 @@ import java.util.Properties;
 
 public class FileMapStore implements MapStore<Object, Object>, MapLoaderLifecycleSupport {
 
-    private IMapStorage mapStorage;
+    private RocksDBStorage mapStorage;
 
     @Override
     public void init(HazelcastInstance hazelcastInstance, Properties properties, String mapName) {
@@ -45,7 +45,7 @@ public class FileMapStore implements MapStore<Object, Object>, MapLoaderLifecycl
         this.mapStorage =
                 FactoryUtil.discoverFactory(
                                 Thread.currentThread().getContextClassLoader(),
-                                IMapStorageFactory.class,
+                                RocksDBStorageFactory.class,
                                 (String) initMap.get("type"))
                         .create(initMap);
     }
