@@ -43,8 +43,11 @@ import org.apache.seatunnel.common.exception.SeaTunnelRuntimeException;
 import org.apache.seatunnel.core.starter.exception.TaskExecuteException;
 import org.apache.seatunnel.plugin.discovery.seatunnel.SeaTunnelFactoryDiscovery;
 import org.apache.seatunnel.plugin.discovery.seatunnel.SeaTunnelSinkPluginDiscovery;
+import org.apache.seatunnel.translation.flink.schema.BroadcastSchemaSinkOperator;
 import org.apache.seatunnel.translation.flink.sink.FlinkSink;
 
+import org.apache.flink.api.common.typeinfo.TypeInformation;
+import org.apache.flink.streaming.api.datastream.DataStream;
 import org.apache.flink.streaming.api.datastream.DataStreamSink;
 import org.apache.flink.streaming.api.transformations.SinkV1Adapter;
 
@@ -152,13 +155,6 @@ public class SinkExecuteProcessor
                                 ((TableSinkFactory) (factory.orElse(null))));
                 sink.setJobContext(jobContext);
                 handleSaveMode(sink);
-
-                // check if sink supports schema evolution
-                if (sink instanceof SupportSchemaEvolutionSink) {
-                    parallelism = 1;
-                    sinkParallelism = true;
-                }
-
                 TableIdentifier tableId = catalogTable.getTableId();
                 sinks.put(tableId.toTablePath(), sink);
             }
@@ -166,9 +162,24 @@ public class SinkExecuteProcessor
                     tryGenerateMultiTableSink(
                             sinks, ReadonlyConfig.fromConfig(sinkConfig), classLoader);
 
+            boolean isStreaming =
+                    envConfig.hasPath("job.mode")
+                            && "STREAMING".equalsIgnoreCase(envConfig.getString("job.mode"));
+            log.info("fuck !!!!!!!!!!!!!!!!!!!!!!!");
+            DataStream<SeaTunnelRow> ds = stream.getDataStream();
+            if (isStreaming && sink instanceof SupportSchemaEvolutionSink) {
+                // Insert broadcast-based schema operator to handle schema changes
+                ds =
+                        ds.transform(
+                                        "BroadcastSchemaHandler",
+                                        TypeInformation.of(SeaTunnelRow.class),
+                                        new BroadcastSchemaSinkOperator())
+                                .name("BroadcastSchemaHandler")
+                                .setParallelism(parallelism);
+            }
+
             DataStreamSink<SeaTunnelRow> dataStreamSink =
-                    stream.getDataStream()
-                            .sinkTo(
+                    ds.sinkTo(
                                     SinkV1Adapter.wrap(
                                             new FlinkSink<>(
                                                     sink, stream.getCatalogTables(), parallelism)))

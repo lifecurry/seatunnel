@@ -36,6 +36,7 @@ import org.apache.seatunnel.common.constants.PluginType;
 import org.apache.seatunnel.core.starter.execution.SourceTableInfo;
 import org.apache.seatunnel.plugin.discovery.seatunnel.SeaTunnelFactoryDiscovery;
 import org.apache.seatunnel.plugin.discovery.seatunnel.SeaTunnelSourcePluginDiscovery;
+import org.apache.seatunnel.translation.flink.schema.SchemaOperator;
 import org.apache.seatunnel.translation.flink.source.FlinkSource;
 
 import org.apache.flink.api.common.eventtime.WatermarkStrategy;
@@ -93,9 +94,23 @@ public class SourceExecuteProcessor extends FlinkAbstractPluginExecuteProcessor<
                 sourceStream.setParallelism(parallelism);
             }
 
+            boolean isStreaming =
+                    envConfig.hasPath("job.mode")
+                            && "STREAMING".equalsIgnoreCase(envConfig.getString("job.mode"));
+
+            boolean enableSchemaChange = false;
+            for (Config cfg : pluginConfigs) {
+                if (cfg.hasPath("schema-changes.enabled")
+                        && cfg.getBoolean("schema-changes.enabled")) {
+                    enableSchemaChange = true;
+                    break;
+                }
+            }
             // add schema evolution functionality to cdc source
             DataStream<SeaTunnelRow> evolvedStream = null;
-            if (sourceTableInfo.getSource() instanceof SupportSchemaEvolution) {
+            if (isStreaming
+                    && enableSchemaChange
+                    && sourceTableInfo.getSource() instanceof SupportSchemaEvolution) {
                 evolvedStream =
                         sourceStream.transform(
                                 "schema-evolution",
