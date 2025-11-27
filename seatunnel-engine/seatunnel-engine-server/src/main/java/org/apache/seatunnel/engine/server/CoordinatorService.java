@@ -98,10 +98,12 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.Collectors;
 
@@ -784,6 +786,51 @@ public class CoordinatorService {
         }
     }
 
+    public PassiveCompletableFuture<Void> stopJob(long jobId) {
+        JobMaster runningJobMaster = getJobMaster(jobId);
+        if (runningJobMaster == null) {
+            CompletableFuture<Void> future = new CompletableFuture<>();
+            future.complete(null);
+            return new PassiveCompletableFuture<>(future);
+        } else {
+            boolean isPendingJob = pendingJobQueue.contains(jobId);
+            if (isPendingJob) {
+                pendingJobQueue.removeById(jobId);
+                logger.fine(String.format("Stop pending tasks : %s", jobId));
+            }
+            return new PassiveCompletableFuture<>(
+                    CompletableFuture.supplyAsync(
+                            () -> {
+                                Future<Boolean> stopFuture =
+                                        executorService.submit(runningJobMaster::stopJob);
+                                boolean stopped;
+                                try {
+                                    stopped = stopFuture.get(30_000L, TimeUnit.MILLISECONDS);
+                                } catch (TimeoutException te) {
+                                    stopFuture.cancel(true);
+                                    logger.warning(
+                                            String.format("stopJob timed out for job %s", jobId));
+                                    throw new SeaTunnelEngineException("Fail to stop job", te);
+                                } catch (Exception e) {
+                                    logger.warning(
+                                            String.format(
+                                                    "stopJob failed for job %s: %s",
+                                                    jobId, ExceptionUtils.getMessage(e)));
+                                    throw new SeaTunnelEngineException("Fail to stop job", e);
+                                }
+                                if (!stopped) {
+                                    throw new SeaTunnelEngineException(
+                                            String.format("Fail to stop job %s", jobId));
+                                }
+                                if (isPendingJob) {
+                                    runningJobMaster.storeJobEndState();
+                                }
+                                return null;
+                            },
+                            executorService));
+        }
+    }
+
     public JobStatus getJobStatus(long jobId) {
         if (pendingJobQueue.contains(jobId)) {
             return JobStatus.PENDING;
@@ -1169,5 +1216,10 @@ public class CoordinatorService {
     @VisibleForTesting
     public PeekBlockingQueue<PendingJobInfo> getPendingJobQueue() {
         return pendingJobQueue;
+    }
+
+    @VisibleForTesting
+    public IMap<PipelineLocation, Map<TaskGroupLocation, SlotProfile>> getOwnedSlotProfilesIMap() {
+        return ownedSlotProfilesIMap;
     }
 }
