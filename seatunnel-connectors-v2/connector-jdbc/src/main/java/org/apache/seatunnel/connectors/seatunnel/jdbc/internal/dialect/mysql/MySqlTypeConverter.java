@@ -317,7 +317,12 @@ public class MySqlTypeConverter implements TypeConverter<BasicTypeDefine<MysqlTy
                 builder.scale(typeDefine.getScale());
                 break;
             case MYSQL_DATETIME:
+                // MySQL DATETIME -> business time with offset
+                builder.dataType(LocalTimeType.OFFSET_DATE_TIME_TYPE);
+                builder.scale(typeDefine.getScale());
+                break;
             case MYSQL_TIMESTAMP:
+                // MySQL TIMESTAMP -> legacy behavior: LocalDateTime
                 builder.dataType(LocalTimeType.LOCAL_DATE_TIME_TYPE);
                 builder.scale(typeDefine.getScale());
                 break;
@@ -514,6 +519,7 @@ public class MySqlTypeConverter implements TypeConverter<BasicTypeDefine<MysqlTy
                 }
                 break;
             case TIMESTAMP:
+            case TIMESTAMP_TZ:
                 builder.nativeType(MysqlType.DATETIME);
                 builder.dataType(MYSQL_DATETIME);
                 if (version.isAtOrBefore(MySqlVersion.V_5_5)) {
